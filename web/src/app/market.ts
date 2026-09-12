@@ -129,10 +129,15 @@ export class Market {
       case 'rfq_empty':
         this.comprando.set(false);
         return this.say({ cls: 'sys bad', who: 'mercado', text: `${ev.cotizadas} cotizaciones y ninguna sirve` });
-      case 'contract':
+      case 'contract': {
         this.comprando.set(false);
-        this.contrato.set(ev);
-        return this.say({ cls: 'sys', who: 'contrato', text: 'contrato firmado y anclado', href: ev.url });
+        // Enlace relativo: el contrato se abre desde donde estés mirando, sea
+        // localhost, la IP de la red o el dominio. La URL absoluta del evento
+        // es para el correo y para Slack, que no tienen "origen actual".
+        const local = `/api/contract/${ev.dealId}`;
+        this.contrato.set({ ...ev, url: local });
+        return this.say({ cls: 'sys', who: 'contrato', text: 'contrato firmado y anclado', href: local });
+      }
       case 'approval_email':
         this.correo.set(ev);
         return this.say({ cls: 'sys', who: 'autorización', text: ev.to ? `esperando que ${ev.to} autorice` : 'esperando autorización', reason: ev.note });
