@@ -1,84 +1,161 @@
-# Mercadia
+<p align="center"><img src="docs/assets/banner.svg" alt="Mercadia, a buying agent that haggles with your suppliers" width="100%"></p>
 
-**El agente de compras que vive en la costura entre dos lugares.**
-Pides en tu Slack. Él negocia con proveedores reales en su celular. Vuelve con
-la mejor oferta y un botón.
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-e0a44a" alt="MIT license"></a>
+  <img src="https://img.shields.io/badge/node-22%2B-339933?logo=node.js&logoColor=white" alt="Node 22+">
+  <img src="https://img.shields.io/badge/angular-21-dd0031?logo=angular&logoColor=white" alt="Angular 21">
+  <img src="https://img.shields.io/badge/runtime%20deps-2-e0a44a" alt="Two runtime dependencies">
+</p>
 
-## El problema
+**A buying agent that works in the gap between two places.**
+You ask in your team's Slack. It negotiates with real suppliers on their own
+phones. It comes back with the best offer and a button.
 
-Comprar insumos en una empresa pequeña es trabajo manual. Alguien le escribe a
-cinco proveedores uno por uno, espera, anota precios en una hoja y decide a
-ojo. Ninguno tiene API. Ninguno va a instalar un portal de compras.
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Buyer as Buyer (Slack)
+    participant M as Mercadia agent
+    actor S as Suppliers (Telegram)
+    participant G as Guardian (deterministic)
 
-Y al delegárselo a un agente aparece el problema que Anthropic dejó abierto en
-[Project Deal](https://www.anthropic.com/features/project-deal): **dos agentes
-que negocian no tienen por qué ser honestos.** Uno puede ofertar plata que no
-tiene, cobrar un trato que nunca existió, o aprovechar que el agente del otro
-lado es más débil y cobrarle el triple sin que su dueño se entere.
+    Buyer->>M: @Mercadia 200 water bottles by Friday, max $1,500
+    M->>M: parse the request, find suppliers (catalog + Exa)
+    par one chat per supplier, in parallel
+        M->>S: price and lead time?
+        S-->>M: "1,200 each, I'll send them Thursday"
+        M->>S: haggle
+    end
+    M->>M: drop late or over-ceiling quotes, with the reason
+    M->>Buyer: best offer + Approve button in the thread
+    Buyer->>M: Approve
+    M->>G: escrow, offer, accept
+    G->>G: identity, fair-price band, two EIP-191 signatures
+    G-->>M: settled
+    M->>Buyer: signed contract
+    M->>S: signed contract
+```
 
-## Qué hace
+## The problem
 
-Un comprador escribe en el Slack de su equipo:
+Buying supplies at a small company is manual work. Someone messages five
+suppliers one by one, waits, copies prices into a spreadsheet and picks by eye.
+None of those suppliers has an API, and none of them will install a
+procurement portal.
 
-> necesito 200 botellas de agua para el viernes, máximo $1.500
+Hand that job to an agent and a second problem shows up, the one Anthropic
+left open in [Project Deal](https://www.anthropic.com/features/project-deal):
+**two agents negotiating have no reason to be honest.** One can bid money it
+does not have, charge for a deal that never happened, or notice that the agent
+on the other side is weaker and charge it triple without its owner finding out.
 
-El agente le escribe a cada proveedor **a su propio celular por Telegram**, en
-texto libre, como lo haría una persona. El proveedor contesta *"1.200 la
-unidad, te la mando el jueves"* sin instalar nada y sin cambiar cómo trabaja.
+## What it does
 
-Eso se vuelve una cotización estructurada. El agente regatea, compara precio
-contra plazo, descarta al que no llega a tiempo diciendo por qué, y vuelve al
-hilo con la mejor y un botón. Al aprobar cierra con escrow, firma de las dos
-partes y el acta anclada en Base Sepolia. Las dos partes se llevan el contrato.
+A buyer writes in the team channel:
 
-## Por qué no cabe en un chatbox
+> need 200 water bottles for Friday, max $1,500
 
-Un chatbox es una persona y un modelo. Acá una línea en un canal de trabajo
-dispara **varias negociaciones simultáneas entre partes que no se tienen
-confianza**, y el canal solo ve el resultado.
+The agent writes to each supplier **on their own phone, over Telegram**, in
+plain text, the way a person would. The supplier answers *"1,200 each, I'll
+send them Thursday"* without installing anything or changing how they work.
 
-El valor no está en la conversación contigo: está en estar en dos lugares a la
-vez y convertir un canal humano sin API en algo que se comporta como una API.
+That reply becomes a structured quote. The agent haggles, weighs price against
+lead time, drops whoever cannot deliver in time and says why, then returns to
+the Slack thread with the winner and a button. On approval it closes with
+escrow and a signature from each side, and both parties get the contract.
 
-## El guardián
+**Why this is not a chatbox.** A chatbox is one person and one model. Here a
+single line in a work channel starts several simultaneous negotiations between
+parties that do not trust each other, and the channel only sees the result.
+The value is being in two places at once, turning a human channel with no API
+into something that behaves like one.
 
-El modelo negocia. **El modelo nunca decide si se mueve la plata.** Eso lo
-decide código determinista: escrow antes de ofertar, identidad definida por el
-canal y no por el mensaje, precio comparado contra la mediana de ese producto,
-dos firmas EIP-191, idempotencia y expulsión a la segunda violación.
+## How it works
 
-Es la capa que ni A2A ni MCP expresan: describen cómo hablan los agentes, no
-qué pasa si uno miente.
+The model negotiates. **The model never decides whether money moves.**
+Deterministic code does:
 
-## Correrlo
+- **Escrow before bidding.** Quoting commits nothing; only the winner gets an
+  offer backed by escrow, so five parallel quotes never lock five times the money.
+- **Identity comes from the channel**, not from what a message claims.
+- **Fair-price band.** Each price is compared against the median for that
+  product; a deviation above 15% is suspended and the owner is notified.
+- **Two EIP-191 signatures** on the term sheet, or nothing settles.
+- **Hash chain** over every message, idempotent deals, and expulsion on the
+  second violation.
+
+This is the layer that neither A2A nor MCP expresses: they describe how agents
+talk, not what happens when one of them lies.
+
+```mermaid
+flowchart TD
+    A[Slack mention] --> P[parse request]
+    B[Web form<br/>POST /api/buy] --> C
+    P --> C["comprar(), one engine for both doors"]
+    C --> Q[Phase 1: quote in parallel<br/>Telegram humans and WebSocket agents]
+    Q --> D[drop late or over budget]
+    D --> W[award the cheapest that complies<br/>a tie goes to the fastest]
+    W --> AP{approval<br/>Slack button or email link}
+    AP --> F[Phase 2: escrow, guardian<br/>two signatures, ledger]
+    F --> K[signed HTML contract<br/>to both parties]
+    F -. optional .-> X[(hash anchored<br/>on Base Sepolia)]
+```
+
+The domain (`src/market/`) is a hexagon with zero I/O, and
+`test/hexagon.test.js` fails if it ever imports infrastructure. Slack,
+Telegram, SQLite, the chain, email and the model brains are adapters in
+`src/adapters/`, wired together in `src/main.js`.
+
+## Tech stack
+
+| layer | what |
+| --- | --- |
+| Backend | Node 22+, no framework; `node:sqlite`, `node:http` and `node:test` from the standard library |
+| Runtime deps | `viem` (signatures, Base Sepolia) and `ws` (WebSockets), nothing else |
+| Front end | Angular 21 standalone with signals, Leaflet map |
+| Channels | Slack (Socket Mode), Telegram (long polling), email approvals (Resend) |
+| Agents | DeepInfra with OpenRouter fallback, deterministic brains when both fail; A2A agent card at `/.well-known/agent-card.json` |
+| Discovery and records | Exa to find suppliers on the web, Ambiguous AI over MCP as system of record |
+| Deploy | Docker, Compose, Docker Swarm stack, Cloud Run script |
+
+## Getting started
 
 ```bash
 npm install
-cp .env.example .env     # sin una sola llave también funciona
-npm run estado           # qué quedó prendido y qué falta
-npm run dev              # http://localhost:3000
+cp .env.example .env     # works without a single key
+npm run estado           # what is on and what is missing
+npm run dev              # backend on http://localhost:3000
 ```
 
-Sin llaves nada se rompe: cada pieza que falta se apaga sola y el mercado sigue
-cerrando tratos. `npm test` corre 91 pruebas sin necesitar credenciales.
+Front end, in a second terminal:
 
-## Con qué está hecho
+```bash
+npm --prefix web install --legacy-peer-deps
+npm run web              # http://localhost:4200, proxied to :3000
+```
 
-**Node 22+** sin framework, con solo dos dependencias: `viem` para las firmas y
-Base Sepolia, y `ws` para los websockets. SQLite, el runner de pruebas y el
-servidor HTTP son de la biblioteca estándar. **Angular 21** con señales y
-Leaflet en el front. **Slack** en Socket Mode, **Telegram** por long polling,
-**Exa** para descubrir proveedores, **Ambiguous AI** por MCP como sistema de
-registro, y **DeepInfra** con respaldo en **OpenRouter** como cerebro.
+Or everything in one container, with the same `.env`:
 
-Arquitectura hexagonal, y un test lo verifica: `test/hexagon.test.js` falla si
-el dominio importa infraestructura. Son 477 líneas de dominio sin una sola
-operación de entrada o salida.
+```bash
+docker compose up --build   # http://localhost:3000
+```
 
----
+Nothing breaks without keys: each missing piece switches itself off and the
+market keeps closing deals from the web form. `npm test` runs the whole suite
+without credentials.
 
-**[Manual completo](docs/manual.md)** · cómo se corre, de dónde sale cada
-llave, la API para agentes y el despliegue.
-**[Brief de entrega](docs/brief.html)** · qué corre verificado y qué no existe.
+## Documentation
 
-*AI Tinkerers Bogotá · Equipo Gludsito · 12 de septiembre de 2026*
+- **[Manual](docs/manual.md)** (Spanish): how to run it, where every key comes
+  from, connecting Slack and Telegram, the WebSocket and HTTP API for external
+  agents, and deployment on Cloud Run.
+- **[Delivery brief](docs/brief.html)** (Spanish): what was verified end to
+  end, what was only unit tested, and what does not exist yet.
+
+Built at AI Tinkerers Bogotá on 12 September 2026 by team Gludsito. The web
+purchase flow is the path verified end to end; the brief gives the status of
+every other piece.
+
+## License
+
+[MIT](LICENSE)
